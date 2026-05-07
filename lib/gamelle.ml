@@ -19,7 +19,6 @@ module Window = Window_
 
 type io = Gamelle_backend.io
 
-(** raw run function, without the handler for {!next_frame}. *)
 let run_no_handler init f =
   Gamelle_backend.run init (fun ~io ->
       Box.fill ~io ~color:Color.black (Window.box ~io);
@@ -27,10 +26,7 @@ let run_no_handler init f =
       Gamelle_common.finalize_frame ~io;
       r)
 
-(* code from routine.ml, modified to have only type unit and for the next_frame
-function to be top-level (which is possible because of the monomorphic type)*)
-
-type 'i eff += Wait_for_next_frame : unit -> unit eff
+type _ Effect.t += Wait_for_next_frame : unit -> unit Effect.t
 
 let next_frame ~(io : io) =
   let _ = io in
@@ -46,16 +42,24 @@ and ('i, 'o, 'a) continuation =
 
 let run_no_loop (f : io:io -> unit) : unit =
   let routine : (unit, unit, unit) state = Start in
-  run_no_handler (routine : (unit, unit, unit) state) begin fun ~io state ->
+  run_no_handler (routine : (unit, unit, unit) state) (fun ~io state ->
     match state with
-    | Start -> begin
-        try Finished (f ~io)
-        with effect Wait_for_next_frame (), k ->
-          Running ((), (k : (unit, _) Effect.Deep.continuation))
-      end
+    | Start ->
+        let handler =
+          { Effect.Deep.effc = (fun (type a) (e : a Effect.t) ->
+                match e with
+                | Wait_for_next_frame () ->
+                    Some (fun (k : (a, (unit, unit, unit) state) Effect.Deep.continuation) ->
+                        (* Apply the same fix as routine.ml to bridge 'a' and 'unit' *)
+                        let k_fixed = (Obj.magic k : (unit, unit, unit) continuation) in
+                        Running ((), k_fixed))
+                | _ -> None);
+            exnc = raise;
+            retc = (fun v -> Finished v) }
+        in
+        Effect.Deep.match_with (fun () -> f ~io) () handler
     | Running (_o, k) -> Effect.Deep.continue k ()
-    | Finished v -> Finished v
-    end
+    | Finished v -> Finished v)
 
 let run init f =
   let rec loop ~io state =
@@ -66,6 +70,5 @@ let run init f =
   run_no_loop (loop init)
 
 module Font = Gamelle_backend.Font
-
 let draw_string ~io ?color ?font ?size ~at txt =
   Text.draw ~io ?color ?font ?size ~at txt

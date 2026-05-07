@@ -20,62 +20,19 @@ let traverse_ui =
 
     method! expression e =
       let e = super#expression e in
-      match e with
-      | {
-       pexp_loc;
-       pexp_attributes;
-       pexp_loc_stack;
-       pexp_desc =
-         Pexp_function
-           ( {
-               pparam_loc;
-               pparam_desc = Pparam_val (Nolabel, None, [%pat? [%ui]]);
-             }
-             :: args,
-             typ_cons,
-             body );
-      } ->
-          let loc =
-            match body with
-            | Pfunction_body body -> body.pexp_loc
-            | Pfunction_cases (_, loc, _) -> loc
-          in
-          let func =
-            [%expr
-              [%e
-                {
-                  pexp_attributes;
-                  pexp_loc_stack;
-                  pexp_loc;
-                  pexp_desc =
-                    Pexp_function
-                      ( args,
-                        typ_cons,
-                        Pfunction_body
-                          [%expr
-                            Ui.nest_loc [%e expr_ui ~loc]
-                              [%e
-                                {
-                                  pexp_attributes = [];
-                                  pexp_loc_stack;
-                                  pexp_loc;
-                                  pexp_desc =
-                                    Pexp_function
-                                      ( [
-                                          {
-                                            pparam_loc = loc;
-                                            pparam_desc =
-                                              Pparam_val
-                                                (Nolabel, None, [%pat? ()]);
-                                          };
-                                        ],
-                                        None,
-                                        body );
-                                }]] );
-                }]]
-          in
+      match e.pexp_desc with
+      | Pexp_function
+          ([ {
+               pc_lhs = [%pat? [%ui]];
+               pc_guard = None;
+               pc_rhs = _body;
+             } ] as cases) ->
           let loc = e.pexp_loc in
-          [%expr fun [%p pat_ui ~loc:pparam_loc] -> [%e func]]
+          let func =
+            { e with pexp_desc = Pexp_function cases }
+          in
+          [%expr fun [%p pat_ui ~loc] -> 
+            Ui.nest_loc [%e expr_ui ~loc] [%e func]]
       | _ -> e
   end
 
